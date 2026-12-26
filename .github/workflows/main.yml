@@ -22,7 +22,7 @@ jobs:
           java-version: '25'
 
       - name: Configure Java Environment
-        shell: powershell
+        shell: pwsh
         run: |
           $jdk17 = $env:JAVA_HOME_17_X64
           $jdk25 = $env:JAVA_HOME_25_X64
@@ -56,7 +56,7 @@ jobs:
           & "$jdk25\bin\java.exe" -version
 
       - name: Configure Core RDP Settings
-        shell: powershell
+        shell: pwsh
         run: |
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 1 -Force
@@ -65,7 +65,7 @@ jobs:
           Start-Service -Name TermService
 
       - name: Create RDP User
-        shell: powershell
+        shell: pwsh
         env:
           RDP_PASSWORD: ${{ secrets.RDP_PASSWORD }}
         run: |
@@ -86,13 +86,13 @@ jobs:
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP" -ErrorAction SilentlyContinue
 
       - name: Install Tailscale
-        shell: powershell
+        shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
           $installer = "$env:TEMP\tailscale.msi"
 
-          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          Invoke-WebRequest -Uri $url -OutFile $installer
           Start-Process msiexec.exe -ArgumentList "/i `"$installer`" /quiet /norestart" -Wait
           Remove-Item $installer -Force
 
@@ -101,7 +101,7 @@ jobs:
           }
 
       - name: Establish Tailscale Connection
-        shell: powershell
+        shell: pwsh
         env:
           TAILSCALE_AUTH_KEY: ${{ secrets.TAILSCALE_AUTH_KEY }}
         run: |
@@ -132,7 +132,7 @@ jobs:
           "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
 
       - name: Configure RDP Firewall
-        shell: powershell
+        shell: pwsh
         run: |
           Disable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
           netsh advfirewall firewall delete rule name="RDP-Tailscale"
@@ -141,7 +141,7 @@ jobs:
           Start-Sleep -Seconds 5
 
       - name: Verify RDP Accessibility
-        shell: powershell
+        shell: pwsh
         run: |
           $result = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
 
@@ -150,7 +150,7 @@ jobs:
           }
 
       - name: RDP Connection Information
-        shell: powershell
+        shell: pwsh
         run: |
           Write-Host "Address  : $env:TAILSCALE_IP"
           Write-Host "Username : RDP"
@@ -158,7 +158,7 @@ jobs:
           Write-Host "Jar files open with Java 17. Default command line Java: 25"
 
       - name: Maintain Connection
-        shell: powershell
+        shell: pwsh
         run: |
           while ($true) {
               Write-Host "[$(Get-Date)] RDP is running..."
