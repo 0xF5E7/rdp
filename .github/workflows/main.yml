@@ -1,4 +1,3 @@
-
 name: RDP
 
 on:
@@ -10,21 +9,18 @@ jobs:
     timeout-minutes: 360
 
     steps:
-      # 1. Install Java 17
       - name: Install Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 2. Install Java 25
       - name: Install Java 25
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
 
-      # 3. Configure Java for RDP Desktop
       - name: Configure Java Environment
         shell: powershell
         run: |
@@ -39,69 +35,35 @@ jobs:
               throw "Java 25 installation not found"
           }
 
-          # Set machine-wide JAVA_HOME
-          [Environment]::SetEnvironmentVariable(
-              "JAVA_HOME", $jdk25, "Machine"
-          )
+          [Environment]::SetEnvironmentVariable("JAVA_HOME", $jdk25, "Machine")
+          [Environment]::SetEnvironmentVariable("JAVA17_HOME", $jdk17, "Machine")
+          [Environment]::SetEnvironmentVariable("JAVA25_HOME", $jdk25, "Machine")
 
-          # Add both Java versions to machine PATH
-          $machinePath = [Environment]::GetEnvironmentVariable(
-              "Path", "Machine"
-          )
+          $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
 
-          $newPaths = @(
-              "$jdk25\bin"
-              "$jdk17\bin"
-          )
-
-          foreach ($p in $newPaths) {
+          foreach ($p in @("$jdk17\bin", "$jdk25\bin")) {
               if (($machinePath -split ';') -notcontains $p) {
                   $machinePath = "$p;$machinePath"
               }
           }
 
-          [Environment]::SetEnvironmentVariable(
-              "Path", $machinePath, "Machine"
-          )
+          [Environment]::SetEnvironmentVariable("Path", $machinePath, "Machine")
 
-          # Current workflow environment
-          $env:JAVA_HOME = $jdk25
-          $env:Path = "$jdk25\bin;$jdk17\bin;$env:Path"
+          New-Item -Path 'HKLM:\SOFTWARE\Classes\.jar' -Value 'jarfile' -Force
+          New-Item -Path 'HKLM:\SOFTWARE\Classes\jarfile\shell\open\command' -Value "`"$jdk17\bin\javaw.exe`" -jar `"%1`" %*" -Force
 
-          "JAVA_HOME=$jdk25" >> $env:GITHUB_ENV
-          "JAVA17_HOME=$jdk17" >> $env:GITHUB_ENV
-          "JAVA25_HOME=$jdk25" >> $env:GITHUB_ENV
-
-          Write-Host "Java 17:"
           & "$jdk17\bin\java.exe" -version
-
-          Write-Host "Java 25:"
           & "$jdk25\bin\java.exe" -version
 
-      # 4. Configure RDP
       - name: Configure Core RDP Settings
         shell: powershell
         run: |
-          # Enable Remote Desktop
-          Set-ItemProperty `
-            -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
-            -Name "fDenyTSConnections" -Value 0 -Force
-
-          # Keep Network Level Authentication enabled
-          Set-ItemProperty `
-            -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-            -Name "UserAuthentication" -Value 1 -Force
-
-          # Use negotiated RDP security
-          Set-ItemProperty `
-            -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-            -Name "SecurityLayer" -Value 1 -Force
-
-          # Start Remote Desktop service
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 1 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 1 -Force
           Set-Service -Name TermService -StartupType Automatic
           Start-Service -Name TermService
 
-      # 5. Create RDP User
       - name: Create RDP User
         shell: powershell
         env:
@@ -111,58 +73,33 @@ jobs:
               throw "Please configure the RDP_PASSWORD GitHub secret."
           }
 
-          $securePass = ConvertTo-SecureString `
-            $env:RDP_PASSWORD -AsPlainText -Force
+          $securePass = ConvertTo-SecureString $env:RDP_PASSWORD -AsPlainText -Force
 
-          $existing = Get-LocalUser -Name "RDP" `
-            -ErrorAction SilentlyContinue
-
-          if ($existing) {
+          if (Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue) {
               Set-LocalUser -Name "RDP" -Password $securePass
           }
           else {
-              New-LocalUser `
-                -Name "RDP" `
-                -Password $securePass `
-                -AccountNeverExpires
+              New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
           }
 
-          Add-LocalGroupMember `
-            -Group "Administrators" `
-            -Member "RDP" `
-            -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Administrators" -Member "RDP" -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP" -ErrorAction SilentlyContinue
 
-          Add-LocalGroupMember `
-            -Group "Remote Desktop Users" `
-            -Member "RDP" `
-            -ErrorAction SilentlyContinue
-
-          Write-Host "RDP account configured."
-
-      # 6. Install Tailscale
       - name: Install Tailscale
         shell: powershell
         run: |
+          $ProgressPreference = 'SilentlyContinue'
           $url = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
           $installer = "$env:TEMP\tailscale.msi"
 
-          Invoke-WebRequest -Uri $url -OutFile $installer
-
-          Start-Process msiexec.exe `
-            -ArgumentList "/i `"$installer`" /quiet /norestart" `
-            -Wait
-
+          Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          Start-Process msiexec.exe -ArgumentList "/i `"$installer`" /quiet /norestart" -Wait
           Remove-Item $installer -Force
 
-          $tsExe = "$env:ProgramFiles\Tailscale\tailscale.exe"
-
-          if (-not (Test-Path $tsExe)) {
+          if (-not (Test-Path "$env:ProgramFiles\Tailscale\tailscale.exe")) {
               throw "Tailscale installation failed."
           }
 
-          Write-Host "Tailscale installed."
-
-      # 7. Connect Tailscale
       - name: Establish Tailscale Connection
         shell: powershell
         env:
@@ -174,9 +111,7 @@ jobs:
               throw "TAILSCALE_AUTH_KEY secret is missing."
           }
 
-          & $tsExe up `
-            --authkey="$env:TAILSCALE_AUTH_KEY" `
-            --hostname="gh-runner-$env:GITHUB_RUN_ID"
+          & $tsExe up --authkey="$env:TAILSCALE_AUTH_KEY" --hostname="gh-runner-$env:GITHUB_RUN_ID"
 
           if ($LASTEXITCODE -ne 0) {
               throw "Tailscale connection failed."
@@ -185,75 +120,43 @@ jobs:
           $tsIP = $null
 
           for ($i = 0; $i -lt 20; $i++) {
-              $tsIP = (& $tsExe ip -4 | Select-Object -First 1).Trim()
-
-              if ($tsIP -match '^100\.') {
-                  break
-              }
-
+              $tsIP = "$(& $tsExe ip -4 | Select-Object -First 1)".Trim()
+              if ($tsIP -match '^100\.') { break }
               Start-Sleep -Seconds 3
           }
 
-          if (-not $tsIP) {
+          if ($tsIP -notmatch '^100\.') {
               throw "Tailscale IP was not assigned."
           }
 
           "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
 
-          Write-Host "Tailscale IP: $tsIP"
-
-      # 8. Configure Tailscale-only RDP Firewall
       - name: Configure RDP Firewall
         shell: powershell
         run: |
+          Disable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
           netsh advfirewall firewall delete rule name="RDP-Tailscale"
-
-          netsh advfirewall firewall add rule `
-            name="RDP-Tailscale" `
-            dir=in `
-            action=allow `
-            protocol=TCP `
-            localport=3389 `
-            remoteip=100.64.0.0/10 `
-            profile=any
-
+          netsh advfirewall firewall add rule name="RDP-Tailscale" dir=in action=allow protocol=TCP localport=3389 remoteip=100.64.0.0/10 profile=any
           Restart-Service -Name TermService -Force
-
           Start-Sleep -Seconds 5
 
-      # 9. Verify RDP
       - name: Verify RDP Accessibility
         shell: powershell
         run: |
-          Write-Host "Testing RDP connection..."
-
-          $result = Test-NetConnection `
-            -ComputerName $env:TAILSCALE_IP `
-            -Port 3389
+          $result = Test-NetConnection -ComputerName $env:TAILSCALE_IP -Port 3389
 
           if (-not $result.TcpTestSucceeded) {
               throw "RDP port 3389 is not accessible."
           }
 
-          Write-Host "RDP connectivity successful!"
-
-      # 10. Display Connection Information
       - name: RDP Connection Information
         shell: powershell
         run: |
-          Write-Host ""
-          Write-Host "================================"
-          Write-Host "       RDP CONNECTION"
-          Write-Host "================================"
           Write-Host "Address  : $env:TAILSCALE_IP"
           Write-Host "Username : RDP"
-          Write-Host "Password : Configure using RDP_PASSWORD secret"
-          Write-Host "================================"
-          Write-Host ""
-          Write-Host "Java 17 and Java 25 installed."
-          Write-Host "Default Java: 25"
+          Write-Host "Password : your RDP_PASSWORD secret"
+          Write-Host "Jar files open with Java 17. Default command line Java: 25"
 
-      # 11. Keep RDP Alive
       - name: Maintain Connection
         shell: powershell
         run: |
